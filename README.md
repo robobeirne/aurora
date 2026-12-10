@@ -1,0 +1,125 @@
+# Aurora
+
+A Silo client for Fire TV. Open source, free, no account beyond your own Silo server.
+
+Download the newest build: https://github.com/robobeirne/aurora/releases/latest/download/aurora.apk
+
+Aurora runs on every Fire TV Stick and Fire TV Cube with Fire OS 6 or later. It does not run on Vega OS: the Fire TV Stick 4K Select (2025) and the 2026 Fire TV Stick 4K and HD cannot install Android apps.
+
+Aurora is an independent project. It is not made or endorsed by Silo Media.
+
+![Screens](docs/screens-overview.png)
+
+## Start in three steps
+
+1. Install Aurora on your Fire TV. See [Install](#install-on-a-fire-tv).
+2. Open Aurora. It looks for Silo on your home network. Pick your server, or choose "Enter address manually" and type the address you use for Silo in a browser.
+3. Sign in with a code, a QR scan or your Silo username and password. Pick a profile.
+
+No server yet? Choose "Explore the demo library" on the first page. Aurora then shows sample titles and needs nothing else.
+
+Outside your home network Aurora only connects over https.
+
+## Get the most from your server
+
+Aurora shows what your Silo server knows. A few server settings fill in the rest: Rotten Tomatoes and Metacritic scores, award collections, requests, subtitles, skip markers. Each takes a few minutes in Silo's admin pages.
+
+The guide: [docs/server-setup.md](docs/server-setup.md)
+
+## What it does
+
+Home
+- A billboard for the focused title: logo, scores, age rating, length, 4K, HDR, Dolby Vision, Atmos, synopsis.
+- Continue Watching and Next Up in one row. Top 10 on your server. New episodes and new releases.
+- Top Picks and Because You Watched rows from a recommendation engine that runs on the Fire TV. Nothing leaves your server.
+- Hide rows, reorder them, or build your own row from genre, score and year rules.
+- Hold OK on any card for a menu: play, start over, My List, mark as watched, not interested.
+
+Films and Series
+- Rows to browse, or every title in one grid with an A to Z rail.
+- Sort by date added, release, title, IMDb, Tomatometer or length.
+- Rows by network, studio, collection, director and saga.
+
+Categories
+- More than 100 lists built from your own library: genres, themes, countries, decades, awards, picture quality.
+- Networks, studios, directors and film sagas each have a page.
+
+Title page
+- Episodes with spoiler protection: stills blurred and descriptions hidden until watched.
+- Cast and crew pages, collections in release order, trailers played inside the app.
+- All scores your server holds, in each site's own colour bands. Plain text marks, no third-party logos.
+
+Player
+- Direct play wherever the Fire TV and TV allow. Aurora reports codecs, HDR and surround formats to Silo, so the server transcodes only when it must.
+- Preview thumbnails while scrubbing, chapters, Skip Intro and Skip Recap, next-episode countdown.
+- Audio and subtitle choice, subtitle style and timing, online subtitle search through your server.
+- Styled ASS and SSA subtitles. Frame rate matching for 24p films. Hold OK for 2x speed.
+
+For the household
+- Profiles with PIN lock. Kids mode. Simple mode with large tiles.
+- Requests: search finds titles not on your server, and Silo's request service fetches them.
+- Movie Night bracket, Watch Tonight, an Advent calendar in December, a year in review, badges.
+
+Updates
+- Settings > Check for updates installs the newest release from this repository. Aurora checks the download's checksum, package, version and signing key before the Fire TV installer opens.
+
+The full history is in [CHANGELOG.md](CHANGELOG.md).
+
+## Install on a Fire TV
+
+1. On the Fire TV open Settings > My Fire TV > Developer options. No Developer options? Open Settings > My Fire TV > About and press OK seven times on the device name.
+2. Install the Downloader app from the Amazon Appstore.
+3. In Developer options, turn on "Install unknown apps" for Downloader.
+4. In Downloader, enter this address and install the file:
+
+```
+https://github.com/robobeirne/aurora/releases/latest/download/aurora.apk
+```
+
+From a computer instead: turn on ADB debugging in Developer options, then
+
+```
+adb connect <fire-tv-ip>:5555
+adb install aurora.apk
+```
+
+Each release also carries `aurora.apk.sha256`. Compare it with `sha256sum aurora.apk` if you want proof of an untouched download.
+
+## Screens
+
+Rendered by the test suite against the demo library at 1920x1080. `./gradlew :app:recordRoborazziAuroraDebug` writes every screen, about 200 of them, to `app/build/outputs/roborazzi`.
+
+| | |
+|---|---|
+| ![](docs/screenshots/03-home.png) | ![](docs/screenshots/14-top-ten.png) |
+| ![](docs/screenshots/05-details.png) | ![](docs/screenshots/06-episodes.png) |
+| ![](docs/screenshots/33-all-series.png) | ![](docs/screenshots/35-categories-films.png) |
+| ![](docs/screenshots/07-search.png) | ![](docs/screenshots/27-player-chapters.png) |
+| ![](docs/screenshots/20-settings.png) | ![](docs/screenshots/15-card-menu.png) |
+
+## Build it yourself
+
+Needs JDK 21 and the Android SDK (platform 37.2).
+
+```
+./gradlew :app:assembleAuroraDebug            # a debug APK, no signing key needed
+./gradlew :silo:test :app:testAuroraDebugUnitTest   # unit and screen tests
+./gradlew :app:lintAuroraDebug                # Android lint
+./gradlew :app:recordRoborazziAuroraDebug     # screenshots of every screen
+```
+
+- `silo/`: the Silo API client, the playback protocol and the demo library. Plain Kotlin, tested on the JVM.
+- `app/`: the Fire TV app. Jetpack Compose, Media3 ExoPlayer, Coil.
+- `brands/`: the name, app id and update source of each build. See [docs/brands.md](docs/brands.md) to ship the app under your own name with your server address built in.
+
+Signed releases are described in [docs/releasing.md](docs/releasing.md).
+
+## Contributing
+
+Bug reports and ideas are welcome in the issue list. Say which Fire TV model and which Silo version you use. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Licence
+
+Aurora is free software under the GNU General Public License, version 3. See [LICENSE](LICENSE). Bundled fonts and libraries keep their own licences: see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+Silo is a trademark of Silo Media L.L.C. IMDb, Rotten Tomatoes, Metacritic, Letterboxd, Trakt, Netflix and Fire TV are trademarks of their owners. Aurora is not affiliated with any of them. Scores come from your Silo server's metadata.
