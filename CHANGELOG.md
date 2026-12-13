@@ -2,6 +2,39 @@
 
 Aurora grew out of a private family build. Versions up to 0.31.0 were released under that build's name. 0.32.0 is the first public release.
 
+## 0.37.2
+
+A film that loads plays, and Back lands on the page. See docs/release-notes/v0.37.2.md.
+
+- Fixed: a film or episode loaded and sat paused until Play was pressed. A TV that changes mode as a film starts (frame rate or HDR) drops its HDMI sound output for a moment, and the player took that for headphones pulled out and paused for good. The app now decides itself: headphones going pauses at once, the TV going waits five seconds and pauses only when the TV is still gone.
+- A pause nobody pressed says why on screen, and the controls show with Play in focus.
+- Leaving the app for under four seconds while a film plays (a system dialog, the TV changing mode) no longer leaves the film paused on the way back.
+- A stream reopened while it was buffering plays on. It came back paused before.
+- Back no longer opens the side menu. Left does. Back on Films, Series or any other main page goes Home. Back at the top of Home says "Press Back again to leave" and leaves on the second press. Back on the open side menu closes it.
+- Fixed: focus fell into the side menu when a page had lost it, most often on Back from a film. The side menu takes focus only when Left, with nothing further left to reach, asks for it.
+- Back pressed twice as a film is left does nothing the second time. For a moment after Back returns to a page, a second Back is ignored there.
+- A wait of three seconds or more during a film says where it comes from, under the spinner: "Nothing has arrived from your server for 7 s.", "Your connection carries 9.2 Mbps. This stream needs 22.1 Mbps." or "This device is catching up."
+- The film buffer fits the device's memory. The player held up to 144 MB of film in an app given about 192 MB in all. The app now asks for the large heap and holds at most a third of what it is given.
+- Live stats gain a line, Needs: the bitrate of the stream, next to Network, what the connection carried.
+- Play asks Silo for the title's watch page once. It asked twice when the title had no resume point.
+- The player writes its own lines to the device log under the tag AuroraPlayer: starts, pauses with their cause, sound outputs coming and going, waits with their numbers. States and numbers only, no address, title or token. Read them with `adb logcat -s AuroraPlayer`.
+
+## 0.37.1
+
+Three faults found on a Fire TV. See docs/release-notes/v0.37.1.md.
+
+- Fixed: Play failed on every title with an intro, recap, preview or credits marker. Silo's watch page names a marker's ends `start_seconds` and `end_seconds`. The app read `start` and `end`, could not read the page, and stopped before asking for a stream. Both spellings are read now.
+- Fixed: the failure said "can't reach your Silo server. Check your network." The server had answered. An answer the app cannot read now says so, names the answer and the place in it, and never blames the network.
+- Fixed: in Kids mode, Films, Series and long lists failed with "Silo refused this request (400). The cursor is malformed, tampered with, or belongs to a different query." Silo signs each cursor over the page size. Kids mode drops titles from a page, and the last page then asked for a smaller size. Every page of one list asks for the same size now.
+- Fixed: the next page of a Kids list asks the same question as the page before it, when the age band changes or the server's certificate list arrives late.
+- Fixed: Incognito play of a title you had not started was refused by Silo (422). The start position is sent now.
+- Fixed: a speed reading under 100 kbps or over 1 Gbps made Silo refuse the start (422). The reading is kept inside Silo's range.
+- Page turns cost less. One page blends at a time, for a tenth of a second. Before, the page leaving and the page arriving both faded for the whole move, and each was drawn into a buffer of its own on every frame.
+- The screen is filled four times before a page's content is drawn. Before: six.
+- A change of focus colour redraws the card in focus and the sky. Before, every card on screen was composed again.
+- Fixed: Page turns on the speed page left out every move back to the first page. Each one counts now.
+- A device that keeps under 90% of its page-turn frames on time over twelve moves gets a short fade until the app closes. Speed on this Fire TV says when this happened.
+
 ## 0.37.0
 
 Fewer places, one motion. See docs/release-notes/v0.37.0.md.

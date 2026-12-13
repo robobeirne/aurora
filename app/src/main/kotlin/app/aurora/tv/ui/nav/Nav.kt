@@ -12,6 +12,11 @@ import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusEventModifierNode
@@ -188,6 +193,7 @@ class Navigator(start: Route) {
         // A new page opens from the card, tile or button in focus. A film starts at once, from nowhere.
         if (at < 0 && route !is Route.Player && route !is Route.Trailer) Lift.opened(route.key)
         if (at >= 0) { while (stack.size > at + 1) stack.removeAt(stack.lastIndex); stack[at] = route } else stack += route
+        settling = false
     }
 
     /** Swap the current page, for flows such as sign-in that should not come back on Back. */
@@ -217,8 +223,16 @@ class Navigator(start: Route) {
     fun back(): Boolean {
         if (stack.size <= 1) return false
         stack.removeAt(stack.lastIndex)
+        settling = true
         return true
     }
+
+    /**
+     * True for a moment after Back has returned to a page. A second Back in that moment is the same
+     * wish pressed twice, such as leaving a film whose controls had already hidden. The page it lands
+     * on does not take it as "open the side menu".
+     */
+    var settling by androidx.compose.runtime.mutableStateOf(false)
 }
 
 val LocalNav = staticCompositionLocalOf<Navigator> { error("Navigator not provided") }
@@ -287,7 +301,24 @@ object Lift {
     private val origins = HashMap<String, TransformOrigin>()
 
     const val OPEN_MS = 340
-    const val FADE_MS = 220
+    const val FOLD_MS = 300
+    /** How long a page blends as it arrives or leaves. The rest of its move it is drawn as it is. */
+    const val SEAM_MS = 100
+    /** Page turns counted before a device is judged, and the share of frames on time under which it is strained. */
+    const val STRAIN_TURNS = 12L
+    const val STRAIN_PERCENT = 90.0
+
+    /**
+     * This device cannot keep the move on the screen's beat: measured over [STRAIN_TURNS] page turns,
+     * under [STRAIN_PERCENT] of their frames came on time. Pages then change with a short fade
+     * until the app closes. Set from the speed page's own count, never from a guess at the hardware.
+     */
+    @Volatile var strained = false
+
+    /** Looks at the count so far. Once strained, it stays so for this run. */
+    fun judge(turns: Long, percent: Double?) {
+        if (!strained && percent != null && turns >= STRAIN_TURNS && percent < STRAIN_PERCENT) strained = true
+    }
 
     /** The middle of [x], [y] as a share of a screen [w] by [h], kept inside it. */
     fun origin(x: Float, y: Float, w: Float, h: Float): TransformOrigin? =
@@ -318,7 +349,7 @@ object Lift {
         data class Fold(val at: TransformOrigin) : Turn
     }
 
-    fun turn(from: String, to: String, live: Set<String>, moving: Boolean = on && !Motion.reduced): Turn {
+    fun turn(from: String, to: String, live: Set<String>, moving: Boolean = on && !Motion.reduced && !strained): Turn {
         if (!moving || from == to) return Turn.Fade
         // Forward: the page left behind is still on the stack and the new one knows its card.
         if (from in live) return of(to)?.let { Turn.Open(it) } ?: Turn.Fade
@@ -326,15 +357,28 @@ object Lift {
         return of(from)?.let { Turn.Fold(it) } ?: Turn.Fade
     }
 
-    fun spec(t: Turn): ContentTransform = when (t) {
-        Turn.Fade -> fadeIn(tween(G.normal)) togetherWith fadeOut(tween(G.fast))
+    /**
+     * One page blends at a time, and for a short while.
+     *
+     * A page that is part-way see-through is drawn into a buffer of its own on every frame. With
+     * the page leaving and the page arriving both fading, that was two full screens a frame, and
+     * on a Fire TV Stick a third of a move's frames came late. Every page is opaque, so the page
+     * beneath is left as it is and the page above does the moving: it blends for [SEAM_MS] at the
+     * seam and is drawn straight for the rest. [depth] is how deep the page arriving sits in the
+     * stack. A deeper page draws above: forward it covers the page it opens from, and back it is
+     * uncovered by the page that folds away.
+     */
+    fun spec(t: Turn, depth: Int = 0): ContentTransform = when (t) {
+        Turn.Fade -> (if (strained) G.fast else G.normal).let { ms -> fadeIn(tween(ms)) togetherWith held(ms) }
         is Turn.Open ->
-            (fadeIn(tween(FADE_MS, delayMillis = 50)) + scaleIn(tween(OPEN_MS, easing = FastOutSlowInEasing), initialScale = 0.90f, transformOrigin = t.at)) togetherWith
-                (fadeOut(tween(180)) + scaleOut(tween(OPEN_MS, easing = FastOutSlowInEasing), targetScale = 1.18f, transformOrigin = t.at))
+            (fadeIn(tween(SEAM_MS)) + scaleIn(tween(OPEN_MS, easing = FastOutSlowInEasing), initialScale = 0.92f, transformOrigin = t.at)) togetherWith held(OPEN_MS)
         is Turn.Fold ->
-            (fadeIn(tween(FADE_MS, delayMillis = 40)) + scaleIn(tween(OPEN_MS, easing = FastOutSlowInEasing), initialScale = 1.12f, transformOrigin = t.at)) togetherWith
-                (fadeOut(tween(170)) + scaleOut(tween(300, easing = FastOutSlowInEasing), targetScale = 0.90f, transformOrigin = t.at))
-    }
+            EnterTransition.None togetherWith
+                (scaleOut(tween(FOLD_MS, easing = FastOutSlowInEasing), targetScale = 0.92f, transformOrigin = t.at) + fadeOut(tween(SEAM_MS, delayMillis = FOLD_MS - SEAM_MS)))
+    }.apply { targetContentZIndex = depth.toFloat() }
+
+    /** The page beneath for [ms]: drawn as it is, then gone once the page above covers it. */
+    private fun held(ms: Int): ExitTransition = fadeOut(snap(delayMillis = ms))
 }
 
 /** Tells [Lift] where the target in focus sits. One small node: it measures and draws nothing. */
@@ -363,6 +407,9 @@ private object LiftSourceElement : ModifierNodeElement<LiftSourceNode>() {
 /** Put on a focus target: a page asked for while it holds focus opens from it. */
 fun Modifier.liftSource(): Modifier = this then LiftSourceElement
 
+/** Frames a page come back to takes to settle: about 0.4 s on a TV that keeps its beat, longer on one that does not. */
+const val SETTLE_FRAMES = 24
+
 @Composable
 fun NavHost(nav: Navigator, content: @Composable (Route) -> Unit) {
     val holder = rememberSaveableStateHolder()
@@ -377,21 +424,31 @@ fun NavHost(nav: Navigator, content: @Composable (Route) -> Unit) {
     AnimatedContent(
         targetState = nav.current,
         contentKey = { it.key },
-        transitionSpec = { Lift.spec(Lift.turn(initialState.key, targetState.key, nav.stack.mapTo(HashSet()) { it.key })) },
+        transitionSpec = { Lift.spec(Lift.turn(initialState.key, targetState.key, nav.stack.mapTo(HashSet()) { it.key }), depth = nav.stack.size) },
         label = "nav",
     ) { route ->
         holder.SaveableStateProvider(route.key) {
             val name = paneName(route)
-            if (name == null) content(route)
-            else androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.semantics { paneTitle = name }) { content(route) }
+            // Each page brings its own ground. A page beneath another is then hidden whole, and one page can move over another without either fading.
+            androidx.compose.foundation.layout.Box(
+                androidx.compose.ui.Modifier.fillMaxSize().background(G.ground).then(if (name == null) androidx.compose.ui.Modifier else androidx.compose.ui.Modifier.semantics { paneTitle = name })
+            ) { content(route) }
         }
     }
     // The speed page counts the frames of every move between pages on their own.
-    val first = remember { nav.current.key }
+    // Every move but the first showing of the first page. Back to that page is a move too: it went uncounted before.
+    val shown = remember { booleanArrayOf(false) }
     LaunchedEffect(nav.current.key) {
-        if (nav.current.key != first || nav.stack.size > 1) app.aurora.tv.Pulse.pageTurn(Lift.OPEN_MS + 60L)
+        if (shown[0]) {
+            // The moves so far are judged before this one is counted: a device that cannot keep them on the beat gets a short fade.
+            app.aurora.tv.Pulse.report().let { Lift.judge(it.turns, it.turnPercent) }
+            app.aurora.tv.Pulse.pageTurn(Lift.OPEN_MS + 60L)
+        }
+        shown[0] = true
         // The move has its opening point by now: pages off the stack give theirs up.
         Lift.keep(nav.stack.mapTo(HashSet()) { it.key })
+        // A page come back to settles over a few frames. Until then a second Back does not open the side menu.
+        if (nav.settling) { repeat(SETTLE_FRAMES) { androidx.compose.runtime.withFrameNanos { } }; nav.settling = false }
     }
     // Drop saved state for pages that left the stack, so memory stays flat on long sessions.
     val live = nav.stack.map { it.key }.toSet()
