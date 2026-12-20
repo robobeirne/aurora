@@ -1,0 +1,91 @@
+# The iPhone and iPad app. XcodeGen turns this file into Aurora.xcodeproj:
+#   brew install xcodegen && cd ios/app && xcodegen generate
+# The brand comes from build settings, so one project builds any brand:
+#   xcodebuild ... BRAND_NAME="My Brand" BRAND_KEY=mybrand APP_BUNDLE_ID=org.example.app
+# BUILT_IN_SERVER stays empty in the repository: pass it on the command line for a build of your own.
+name: Aurora
+options:
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    BRAND_NAME: Aurora
+    BRAND_KEY: aurora
+    BUILT_IN_SERVER: ""
+    APP_BUNDLE_ID: io.github.robobeirne.aurora.ios
+targets:
+  Aurora:
+    type: application
+    platform: iOS
+    # The shared scheme builds the app and runs the simulator walk as its test.
+    scheme:
+      testTargets: [AuroraWalk]
+    sources: [Sources, Assets.xcassets]
+    settings:
+      base:
+        PRODUCT_NAME: Aurora
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID)
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: NO
+        # The icon is drawn from the Android mark by tools/ios-icon.py.
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # The Gradle step below writes files outside Xcode's sandbox.
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        # The Kotlin half: a static framework that Gradle builds for the SDK and chip Xcode asks for.
+        FRAMEWORK_SEARCH_PATHS: "$(SRCROOT)/../build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)"
+        OTHER_LDFLAGS: ["-framework", "TouchKit"]
+        ARCHS: arm64
+    preBuildScripts:
+      - name: Build the Kotlin framework
+        basedOnDependencyAnalysis: false
+        script: |
+          cd "$SRCROOT/../.."
+          ./gradlew :ios:embedAndSignAppleFrameworkForXcode
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: $(BRAND_NAME)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        BrandKey: $(BRAND_KEY)
+        BuiltInServer: $(BUILT_IN_SERVER)
+        UILaunchScreen:
+          UIColorName: ""
+        UIRequiresFullScreen: false
+        UIStatusBarStyle: UIStatusBarStyleLightContent
+        UIViewControllerBasedStatusBarAppearance: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # Compose Multiplatform draws at the screen's full rate only with this set.
+        CADisableMinimumFrameDurationOnPhone: true
+        # A home server answers over plain HTTP on the local network; anything else needs HTTPS.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: Finds and plays from your Silo server on your home network.
+        ITSAppUsesNonExemptEncryption: false
+  AuroraWalk:
+    # A walk through the demo library on a simulator, tapped as a person taps it.
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: Aurora
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).walk
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Aurora
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.0"
+        ARCHS: arm64

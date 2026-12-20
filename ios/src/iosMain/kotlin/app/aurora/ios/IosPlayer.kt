@@ -1,0 +1,514 @@
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+
+package app.aurora.ios
+
+import app.aurora.silo.Item
+import app.aurora.silo.PlayRequest
+import app.aurora.silo.PlaybackSession
+import app.aurora.silo.PlaybackUnavailable
+import app.aurora.silo.ReportOutcome
+import app.aurora.silo.StartedPlayback
+import app.aurora.touch.failureText
+import app.aurora.touch.PlayMarks
+import app.aurora.silo.MarkerSegment
+import platform.UIKit.UIAction
+import platform.UIKit.UIButton
+import platform.UIKit.UIButtonConfiguration
+import platform.UIKit.UIButtonConfigurationCornerStyleCapsule
+import platform.UIKit.UIFont
+import platform.UIKit.UILabel
+import platform.UIKit.UILayoutConstraintAxisHorizontal
+import platform.UIKit.UILayoutConstraintAxisVertical
+import platform.UIKit.UIStackView
+import platform.UIKit.UIView
+import platform.UIKit.NSDirectionalEdgeInsetsMake
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import platform.AVFAudio.AVAudioSession
+import platform.AVFAudio.AVAudioSessionCategoryPlayback
+import platform.AVFAudio.setActive
+import platform.AVFoundation.AVPlayer
+import platform.AVFoundation.AVPlayerItem
+import platform.AVFoundation.AVPlayerItemDidPlayToEndTimeNotification
+import platform.AVFoundation.AVPlayerItemStatusFailed
+import platform.AVFoundation.AVPlayerItemStatusReadyToPlay
+import platform.AVFoundation.AVPlayerTimeControlStatusPlaying
+import platform.AVFoundation.AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate
+import platform.AVFoundation.AVURLAsset
+import platform.AVFoundation.currentItem
+import platform.AVFoundation.currentTime
+import platform.AVFoundation.duration
+import platform.AVFoundation.pause
+import platform.AVFoundation.play
+import platform.AVFoundation.replaceCurrentItemWithPlayerItem
+import platform.AVFoundation.seekToTime
+import platform.AVFoundation.timeControlStatus
+import platform.AVKit.AVPlayerViewController
+import platform.CoreMedia.CMTimeGetSeconds
+import platform.CoreMedia.CMTimeMakeWithSeconds
+import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSOperationQueue
+import platform.Foundation.NSURL
+import platform.UIKit.UIActivityIndicatorView
+import platform.UIKit.UIApplication
+import platform.UIKit.UIApplicationDidEnterBackgroundNotification
+import platform.UIKit.UIApplicationWillEnterForegroundNotification
+import platform.UIKit.UIBackgroundTaskInvalid
+import platform.AVFoundation.AVMediaCharacteristicAudible
+import platform.AVFoundation.AVMediaCharacteristicLegible
+import platform.AVFoundation.AVPlayerMediaSelectionCriteria
+import platform.AVFoundation.asset
+import platform.AVFoundation.currentMediaSelection
+import platform.AVFoundation.mediaSelectionGroupForMediaCharacteristic
+import platform.AVFoundation.setMediaSelectionCriteria
+import platform.UIKit.UIActivityIndicatorViewStyleLarge
+import platform.UIKit.UIAlertAction
+import platform.UIKit.UIAlertActionStyleCancel
+import platform.UIKit.UIAlertActionStyleDefault
+import platform.UIKit.UIAlertController
+import platform.UIKit.UIAlertControllerStyleAlert
+import platform.UIKit.UIColor
+import platform.UIKit.UIModalPresentationFullScreen
+
+/**
+ * The player: Apple's own AVPlayerViewController over Silo's playback session from the shared
+ * core. Apple's controls give play, seek, sound and subtitle tracks, AirPlay and the volume.
+ * Progress reaches Silo every 10 seconds and once more when the player closes.
+ */
+class IosPlayer(private val env: IosEnv) {
+
+    companion object {
+        /** Seconds between progress reports, as the TV and phone apps send them. */
+        const val REPORT_EVERY_MS = 10_000L
+        private const val TICK_MS = 1_000L
+        /** Waiting for data this long, with play asked for, brings the stall prompt. */
+        private const val STALL_TICKS = 12L
+        const val STALLED = "The stream stopped loading. Try again opens it afresh where you are."
+    }
+
+    private var screen: AVPlayerViewController? = null
+    private var shown = false
+    private var player: AVPlayer? = null
+    private var session: PlaybackSession? = null
+    private var watch: Job? = null
+    private var endObserver: Any? = null
+    private var awayObserver: Any? = null
+    private var backObserver: Any? = null
+    /** Set while the app is out of sight: the stream went back to Silo, this reopens it at the same second. */
+    private var parked: PlayRequest? = null
+    private var spinner: UIActivityIndicatorView? = null
+    private var firstFrameSent = false
+    private var lastRequest: PlayRequest? = null
+    private var marks: PlayMarks? = null
+    /** The next episode, fetched once as the credits near. */
+    private var next: Item? = null
+    private var nextAsked = false
+    private var nextDismissed = false
+    private var nextShown = false
+    private var countLeft: Int? = null
+    private var over = false
+    private var skipSeg: MarkerSegment? = null
+    private var undoSeg: MarkerSegment? = null
+    private var undoUntil = 0L
+    private var skipButton: UIButton? = null
+    private var undoRow: UIStackView? = null
+    private var undoLabel: UILabel? = null
+    private var undoButton: UIButton? = null
+    private var nextCard: UIStackView? = null
+    private var nextHead: UILabel? = null
+    private var nextName: UILabel? = null
+    private var nextClose: UIButton? = null
+    private var ticks = 0L
+    /** Ticks in a row the player has waited for data with play asked for. */
+    private var waitingTicks = 0L
+    /** The alert on screen, with its message, so a stall that clears takes its prompt away. */
+    private var alert: UIAlertController? = null
+    private var alertMessage: String? = null
+    /** The request whose stream the player holds. */
+    private var loaded: PlayRequest? = null
+    /** True once this item's failure has been shown, so it is shown once. */
+    private var failureShown = false
+
+    fun open(title: String, req: PlayRequest) {
+        val host = env.host ?: return
+        if (screen != null) return // one player at a time
+        AVAudioSession.sharedInstance().apply {
+            setCategory(AVAudioSessionCategoryPlayback, error = null)
+            setActive(true, error = null)
+        }
+        val vc = AVPlayerViewController()
+        vc.modalPresentationStyle = UIModalPresentationFullScreen
+        vc.allowsPictureInPicturePlayback = false // picture in picture comes in a later version
+        vc.title = title
+        screen = vc
+        shown = false
+        vc.view.backgroundColor = UIColor.blackColor
+        val spin = UIActivityIndicatorView(activityIndicatorStyle = UIActivityIndicatorViewStyleLarge)
+        spin.color = UIColor.whiteColor
+        spin.translatesAutoresizingMaskIntoConstraints = false
+        vc.contentOverlayView?.let { o ->
+            o.addSubview(spin)
+            spin.centerXAnchor.constraintEqualToAnchor(o.centerXAnchor).active = true
+            spin.centerYAnchor.constraintEqualToAnchor(o.centerYAnchor).active = true
+        }
+        spin.startAnimating()
+        spinner = spin
+        overlay(vc)
+        // Leaving the app pauses the film and gives its stream back to Silo, as the TV and Android apps do;
+        // coming back opens a fresh stream at the same second, paused.
+        awayObserver = NSNotificationCenter.defaultCenter.addObserverForName(UIApplicationDidEnterBackgroundNotification, null, NSOperationQueue.mainQueue) { _ -> leftApp() }
+        backObserver = NSNotificationCenter.defaultCenter.addObserverForName(UIApplicationWillEnterForegroundNotification, null, NSOperationQueue.mainQueue) { _ -> cameBack() }
+        host.presentViewController(vc, animated = true) {
+            shown = true
+            start(req)
+            watch = env.scope.launch { tick() }
+        }
+    }
+
+    /** Starts a Silo session for [req] and hands its stream to AVPlayer. */
+    private fun start(req: PlayRequest, play: Boolean = true) {
+        lastRequest = req
+        waitingTicks = 0; failureShown = false; dismissAlert()
+        marks = null; next = null; nextAsked = false; nextDismissed = false; nextShown = false; countLeft = null; over = false
+        skipSeg = null; undoSeg = null
+        refresh()
+        spinner?.startAnimating()
+        env.scope.launch {
+            closeSession()
+            val profile = env.store.profile
+            if (profile == null) { problem("Choose a profile first."); return@launch }
+            val s = PlaybackSession(env.silo, env.silo, IosCapabilities.measure(env.version), profile)
+            session = s
+            try {
+                load(req, s.start(req), play)
+            } catch (e: PlaybackUnavailable) {
+                problem(e.message ?: "This title can't play here.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                problem(failureText(e))
+            }
+        }
+    }
+
+    private fun load(req: PlayRequest, st: StartedPlayback, play: Boolean = true) {
+        val url = NSURL.URLWithString(st.url) ?: run { problem("The server sent a stream address this phone can't open."); return }
+        // The stream comes from the same server: sign it with a header, as the API calls are.
+        val headers = mutableMapOf<Any?, Any?>()
+        val token = env.store.accessToken
+        val server = env.store.server?.let { NSURL.URLWithString(it) }
+        if (token != null && server != null && url.host == server.host && url.port == server.port) headers["Authorization"] = "Bearer $token"
+        val asset = AVURLAsset.URLAssetWithURL(url, options = mapOf<Any?, Any?>("AVURLAssetHTTPHeaderFieldsKey" to headers))
+        val item = AVPlayerItem.playerItemWithAsset(asset)
+        val p = player ?: AVPlayer().also { player = it }
+        p.replaceCurrentItemWithPlayerItem(item)
+        screen?.player = p
+        screen?.title = heading(st.watch)
+        val at = PlayMarks.startSeconds(req, st)
+        if (at > 0) p.seekToTime(CMTimeMakeWithSeconds(at, 600))
+        marks = PlayMarks(st)
+        loaded = req
+        if (play) p.play() else p.pause()
+        firstFrameSent = false
+        endObserver?.let { NSNotificationCenter.defaultCenter.removeObserver(it) }
+        endObserver = NSNotificationCenter.defaultCenter.addObserverForName(AVPlayerItemDidPlayToEndTimeNotification, item, NSOperationQueue.mainQueue) { _ -> ended() }
+    }
+
+    /** Runs while the player shows: notices readiness, failure and closing, and reports progress. */
+    private suspend fun tick() {
+        var sinceReport = 0L
+        while (kotlin.coroutines.coroutineContext.isActive) {
+            delay(TICK_MS)
+            val vc = screen ?: return
+            if (shown && vc.presentingViewController == null) { finish(); return }
+            val item = player?.currentItem
+            when (item?.status) {
+                AVPlayerItemStatusReadyToPlay -> {
+                    spinner?.stopAnimating()
+                    if (!firstFrameSent) { firstFrameSent = true; session?.let { s -> env.scope.launch { try { s.firstFrame(null) } catch (_: Exception) {} } } }
+                }
+                // The loop keeps running after a failure: Try again needs the marks, reports and close check back.
+                AVPlayerItemStatusFailed -> if (!failureShown) { failureShown = true; problem("This video stopped: ${item.error?.localizedDescription ?: "the player gave no reason"}.") }
+                else -> {}
+            }
+            ticks++
+            watchStall()
+            watchMarks()
+            sinceReport += TICK_MS
+            if (sinceReport >= REPORT_EVERY_MS) {
+                sinceReport = 0
+                val s = session
+                if (s != null && s.isStarted && s.report(position(), !playing()) == ReportOutcome.Ended) continue
+            }
+        }
+    }
+
+    private fun position(): Double = player?.let { CMTimeGetSeconds(it.currentTime()) }?.takeIf { !it.isNaN() && it >= 0 } ?: 0.0
+    private fun playing(): Boolean = player?.timeControlStatus == AVPlayerTimeControlStatusPlaying
+
+    /**
+     * A stream that stops sending data leaves AVPlayer waiting for good. After [STALL_TICKS] seconds
+     * the viewer gets the TV app's choice: Try again, which opens a fresh session where they were, or
+     * Close. The prompt goes again by itself if the data comes back.
+     */
+    private fun watchStall() {
+        val p = player ?: return
+        if (p.timeControlStatus == AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate && p.currentItem != null) waitingTicks++
+        else {
+            waitingTicks = 0
+            if (alertMessage == STALLED && playing()) dismissAlert()
+        }
+        if (waitingTicks >= STALL_TICKS && alert == null) problem(STALLED)
+    }
+
+    private fun dismissAlert() {
+        alert?.let { a -> a.presentingViewController?.dismissViewControllerAnimated(true, completion = null) }
+        alert = null; alertMessage = null
+    }
+
+    /**
+     * iOS suspends an app out of sight and may end it later without a word, and a stream left open
+     * counts against the account's few streams at once until Silo times it out. So leaving gives the
+     * stream back at once, inside the few seconds iOS grants for it, and keeps the place.
+     */
+    private fun leftApp() {
+        val p = player ?: return
+        p.pause()
+        val s = session ?: return
+        if (!s.isStarted) return
+        val r = lastRequest ?: return
+        val at = position()
+        parked = if (loaded == r && at > 0) r.copy(startAt = at) else r
+        keepLanguages(p)
+        session = null
+        val app = UIApplication.sharedApplication
+        var task = UIBackgroundTaskInvalid
+        task = app.beginBackgroundTaskWithExpirationHandler { app.endBackgroundTask(task) }
+        env.scope.launch {
+            withTimeoutOrNull(5_000) { runCatching { s.stop(at, true) } }
+            if (task != UIBackgroundTaskInvalid) app.endBackgroundTask(task)
+        }
+    }
+
+    private fun cameBack() {
+        val r = parked ?: return
+        parked = null
+        start(r, play = false)
+    }
+
+    /**
+     * A track picked in Apple's menu belongs to this stream's file; the reopened stream is a new item.
+     * Its languages carry over instead, through the player's own language preferences.
+     */
+    private fun keepLanguages(p: AVPlayer) {
+        val item = p.currentItem ?: return
+        for (kind in listOf(AVMediaCharacteristicAudible, AVMediaCharacteristicLegible)) {
+            val group = item.asset.mediaSelectionGroupForMediaCharacteristic(kind ?: continue) ?: continue
+            val tag = item.currentMediaSelection.selectedMediaOptionInMediaSelectionGroup(group)?.extendedLanguageTag ?: continue
+            p.setMediaSelectionCriteria(AVPlayerMediaSelectionCriteria(preferredLanguages = listOf(tag), preferredMediaCharacteristics = null), forMediaCharacteristic = kind)
+        }
+    }
+
+    /** Opens the stream again where it was: the same title, version, tracks and incognito choice. */
+    private fun retry() {
+        val r = lastRequest ?: return
+        // The player's place counts only once this request's stream is in it; a start that failed leaves the last one there.
+        start(r.copy(startAt = position().takeIf { it > 0 && loaded == r } ?: r.startAt))
+    }
+
+    /** The next episode from its start, kept out of the history when this one is. */
+    private fun nextRequest(n: Item) = PlayRequest(n.id, startAt = 0.0, incognito = lastRequest?.incognito == true)
+
+    /** Once a second: the Skip button, skips the profile asked for, the Next Up card and its countdown. */
+    private fun watchMarks() {
+        val m = marks ?: return
+        val p = player ?: return
+        val pos = position()
+        val seg = m.skipAt(pos)
+        if (seg != null && m.skipsItself(seg)) {
+            seekTo(seg.end); undoSeg = seg; undoUntil = ticks + PlayMarks.UNDO_SECONDS; skipSeg = null
+        } else skipSeg = seg
+        if (undoSeg != null && ticks >= undoUntil) undoSeg = null
+        val dur = p.currentItem?.let { CMTimeGetSeconds(it.duration) }?.takeIf { !it.isNaN() && it > 0 }
+        if (dur != null && m.nextOpens(pos, dur)) {
+            if (!nextAsked) {
+                nextAsked = true
+                session?.let { s -> env.scope.launch { next = runCatching { s.nextEpisode() }.getOrNull(); showNext() } }
+            } else showNext()
+        } else if (nextShown && !over) { nextShown = false; countLeft = null; nextDismissed = false }
+        countLeft?.let { left ->
+            if (!nextShown || nextDismissed) countLeft = null
+            else if (left <= 0) { next?.let { n -> start(nextRequest(n)) }; return }
+            else if (playing() || over) countLeft = left - 1
+        }
+        refresh()
+    }
+
+    private fun showNext() {
+        if (next == null || nextShown || nextDismissed) return
+        nextShown = true
+        countLeft = PlayMarks.countdown()
+        refresh()
+    }
+
+    /** The end of a film closes the player; the end of an episode plays or offers the next. */
+    private fun ended() {
+        over = true
+        val s = session ?: return
+        env.scope.launch {
+            val n = next ?: if (nextAsked) null else runCatching { s.nextEpisode() }.getOrNull().also { next = it; nextAsked = true }
+            when {
+                n == null -> close()
+                PlayMarks.countdown() != null -> start(nextRequest(n))
+                else -> { nextDismissed = false; nextShown = true; countLeft = null; refresh() }
+            }
+        }
+    }
+
+    private fun seekTo(seconds: Double) { player?.seekToTime(CMTimeMakeWithSeconds(seconds, 600)) }
+
+    /** A capsule button that runs [onTap]. */
+    private fun pill(title: String, filled: Boolean, onTap: () -> Unit): UIButton {
+        val cfg = if (filled) UIButtonConfiguration.filledButtonConfiguration() else UIButtonConfiguration.grayButtonConfiguration()
+        cfg.title = title
+        cfg.cornerStyle = UIButtonConfigurationCornerStyleCapsule
+        val b = UIButton.buttonWithConfiguration(cfg, primaryAction = UIAction.actionWithHandler { _ -> onTap() })
+        b.translatesAutoresizingMaskIntoConstraints = false
+        return b
+    }
+
+    private fun retitle(b: UIButton?, title: String) {
+        val cfg = b?.configuration ?: return
+        if (cfg.title == title) return
+        cfg.title = title
+        b.configuration = cfg
+    }
+
+    private fun label(size: Double, dim: Boolean): UILabel = UILabel().apply {
+        font = UIFont.systemFontOfSize(size)
+        textColor = if (dim) UIColor.lightGrayColor else UIColor.whiteColor
+        numberOfLines = 2
+    }
+
+    /** The Skip button, the Undo pill and the Next Up card, laid over Apple's controls and hidden until wanted. */
+    private fun overlay(vc: AVPlayerViewController) {
+        val root = vc.view
+        val guide = root.safeAreaLayoutGuide
+        val skip = pill("Skip", true) { skipSeg?.let { seekTo(it.end) }; skipSeg = null; refresh() }
+        skip.hidden = true
+        root.addSubview(skip)
+        skip.trailingAnchor.constraintEqualToAnchor(guide.trailingAnchor, constant = -20.0).active = true
+        skip.bottomAnchor.constraintEqualToAnchor(guide.bottomAnchor, constant = -96.0).active = true
+        skipButton = skip
+
+        val uLabel = label(15.0, false)
+        val uButton = pill("Go back", false) { undoSeg?.let { seekTo(it.start) }; undoSeg = null; refresh() }
+        val undo = card(UILayoutConstraintAxisHorizontal, listOf(uLabel, uButton))
+        root.addSubview(undo)
+        undo.leadingAnchor.constraintEqualToAnchor(guide.leadingAnchor, constant = 20.0).active = true
+        undo.bottomAnchor.constraintEqualToAnchor(guide.bottomAnchor, constant = -96.0).active = true
+        undoRow = undo; undoLabel = uLabel; undoButton = uButton
+
+        val head = label(14.0, true)
+        val name = label(18.0, false)
+        val play = pill("Play next episode", true) { next?.let { n -> start(nextRequest(n)) } }
+        val hide = pill("Hide", false) { if (over) close() else { nextDismissed = true; countLeft = null; refresh() } }
+        val buttons = UIStackView(arrangedSubviews = listOf(play, hide)).apply { axis = UILayoutConstraintAxisHorizontal; spacing = 12.0 }
+        val nextBox = card(UILayoutConstraintAxisVertical, listOf(head, name, buttons))
+        root.addSubview(nextBox)
+        nextBox.trailingAnchor.constraintEqualToAnchor(guide.trailingAnchor, constant = -20.0).active = true
+        nextBox.bottomAnchor.constraintEqualToAnchor(guide.bottomAnchor, constant = -24.0).active = true
+        nextBox.widthAnchor.constraintLessThanOrEqualToConstant(420.0).active = true
+        nextCard = nextBox; nextHead = head; nextName = name; nextClose = hide
+    }
+
+    private fun card(axis: Long, views: List<UIView>): UIStackView = UIStackView(arrangedSubviews = views).apply {
+        this.axis = axis
+        spacing = 10.0
+        layoutMarginsRelativeArrangement = true
+        directionalLayoutMargins = NSDirectionalEdgeInsetsMake(14.0, 16.0, 14.0, 16.0)
+        backgroundColor = UIColor.colorWithWhite(0.08, alpha = 0.92)
+        layer.cornerRadius = 14.0
+        translatesAutoresizingMaskIntoConstraints = false
+        hidden = true
+    }
+
+    /** Brings the overlay in line with the state. */
+    private fun refresh() {
+        val seg = skipSeg
+        skipButton?.hidden = seg == null
+        seg?.let { retitle(skipButton, PlayMarks.label(it.kind)) }
+        val u = undoSeg
+        undoRow?.hidden = u == null
+        u?.let { undoLabel?.text = PlayMarks.skippedLabel(it.kind); retitle(undoButton, PlayMarks.undoLabel(it.kind)) }
+        val n = next
+        val showCard = n != null && nextShown && !nextDismissed
+        nextCard?.hidden = !showCard
+        if (showCard && n != null) {
+            nextHead?.text = countLeft?.let { "Next episode in $it" } ?: "Up next"
+            nextName?.text = heading(n)
+            retitle(nextClose, if (over) "Close" else "Hide")
+        }
+    }
+
+    private fun problem(message: String) {
+        spinner?.stopAnimating()
+        val vc = screen ?: return
+        dismissAlert()
+        val a = UIAlertController.alertControllerWithTitle("Can't play this", message, UIAlertControllerStyleAlert)
+        a.addAction(UIAlertAction.actionWithTitle("Try again", UIAlertActionStyleDefault) { _ -> alert = null; alertMessage = null; retry() })
+        a.addAction(UIAlertAction.actionWithTitle("Close", UIAlertActionStyleCancel) { _ -> alert = null; alertMessage = null; close() })
+        alert = a; alertMessage = message
+        vc.presentViewController(a, animated = true, completion = null)
+    }
+
+    private fun close() {
+        screen?.dismissViewControllerAnimated(true, completion = null)
+    }
+
+    /** Tells Silo the stream is over, even once the screen is gone. The account's stream count depends on it. */
+    private suspend fun closeSession() {
+        val s = session ?: return
+        session = null
+        if (!s.isStarted) return
+        val at = position()
+        val paused = !playing()
+        withTimeoutOrNull(3_000) { runCatching { s.stop(at, paused) } }
+    }
+
+    private fun finish() {
+        val s = session
+        session = null
+        val at = position()
+        player?.pause()
+        endObserver?.let { NSNotificationCenter.defaultCenter.removeObserver(it) }
+        endObserver = null
+        awayObserver?.let { NSNotificationCenter.defaultCenter.removeObserver(it) }
+        awayObserver = null
+        backObserver?.let { NSNotificationCenter.defaultCenter.removeObserver(it) }
+        backObserver = null
+        parked = null
+        screen?.player = null
+        screen = null
+        player = null
+        spinner = null
+        watch = null
+        alert = null; alertMessage = null; loaded = null
+        marks = null
+        skipButton = null; undoRow = null; undoLabel = null; undoButton = null
+        nextCard = null; nextHead = null; nextName = null; nextClose = null
+        env.scope.launch {
+            if (s != null && s.isStarted) withTimeoutOrNull(5_000) { runCatching { s.stop(at, true) } }
+            env.playbackEnded()
+        }
+    }
+
+    /** The words over the picture: the series and episode for an episode, else the title. */
+    private fun heading(watch: Item): String =
+        if (watch.isEpisode) listOfNotNull(watch.seriesTitle, watch.episodeLabel, watch.title.takeIf { it.isNotBlank() }).joinToString("  ·  ")
+        else watch.title
+}

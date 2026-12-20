@@ -137,6 +137,21 @@ adb install aurora.apk
 
 Each release also carries `aurora.apk.sha256`. Compare it with `sha256sum aurora.apk` if you want proof of an untouched download.
 
+## Install on an Android phone or tablet
+
+The phone and tablet app is in early testing. One file serves both: phones get a bottom bar, tablets a side rail. It needs Android 8 or later and installs beside the Fire TV app.
+
+1. On the phone or tablet, open this address in the browser:
+
+```
+https://github.com/robobeirne/aurora/releases/latest/download/aurora_phone.apk
+```
+
+2. Open the downloaded file. Android asks once to allow installs from the browser: allow it, go back and tap Install.
+3. Sign in with your Silo server address, or try the demo library.
+
+The app has no updater yet. For a new version, download the same address again and install over the old one: your sign-in stays. Each release carries `aurora_phone.apk.sha256` too.
+
 ## Screens
 
 Rendered by the test suite against the demo library at 1920x1080. `./gradlew :app:recordRoborazziAuroraDebug` writes every screen, about 200 of them, to `app/build/outputs/roborazzi`.
@@ -159,13 +174,19 @@ Needs JDK 21 and the Android SDK (platform 37.2).
 
 ```
 ./gradlew :app:assembleAuroraDebug            # a debug APK, no signing key needed
-./gradlew :silo:test :app:testAuroraDebugUnitTest   # unit and screen tests
+./gradlew :silo:jvmTest :app:testAuroraDebugUnitTest   # unit and screen tests
 ./gradlew :app:lintAuroraDebug                # Android lint
 ./gradlew :app:recordRoborazziAuroraDebug     # screenshots of every screen
+./gradlew :phone:assembleAuroraDebug          # the phone and tablet app, a debug APK
+./gradlew :touch:testAndroidHostTest :phone:testAuroraDebugUnitTest   # its tests
+./gradlew :ios:compileKotlinIosArm64            # the iPhone and iPad app's Kotlin half, on any machine
 ```
 
-- `silo/`: the Silo API client, the playback protocol and the demo library. Plain Kotlin, tested on the JVM.
+- `silo/`: the shared core. The Silo API client, the playback protocol, the list and recommendation rules and the demo library. Kotlin Multiplatform: it builds for Android and the JVM and compiles for iOS. Tested on the JVM.
 - `app/`: the Fire TV app. Jetpack Compose, Media3 ExoPlayer, Coil.
+- `touch/`: the phone and tablet screens, in Compose Multiplatform: sign-in, profiles, Home, Films, Series, Search and the title page. The same screens build for iPhone and iPad.
+- `phone/`: the Android phone and tablet app around those screens, with the player (Media3 and the FFmpeg sound decoder, as on the Fire TV). In early testing.
+- `ios/`: the iPhone and iPad app around the same screens, with Apple's own player. The Kotlin half builds the TouchKit framework; `ios/app/` holds the SwiftUI shell and an XcodeGen spec. On a Mac: `brew install xcodegen`, `cd ios/app && xcodegen generate`, then open `Aurora.xcodeproj` and run. In early testing.
 - `brands/`: the name, app id and update source of each build. See [docs/brands.md](docs/brands.md) to ship the app under your own name with your server address built in.
 
 Signed releases are described in [docs/releasing.md](docs/releasing.md).
