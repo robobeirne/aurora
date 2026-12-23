@@ -16,6 +16,9 @@ class Brand(val key: String, p: Properties) {
     val tag: String = p.getProperty("tag").orEmpty()
     val applicationId: String = p.getProperty("applicationId") ?: error("brands/$key.properties needs applicationId=")
     val updateRepo: String = p.getProperty("updateRepo").orEmpty()
+    /** The phone and tablet app: its package, and its file in each release, named after the TV file. */
+    val phoneApplicationId: String = p.getProperty("phoneApplicationId") ?: "$applicationId.phone"
+    val phoneApk: String = p.getProperty("apk").orEmpty().let { if (it.isEmpty()) "" else it.removeSuffix(".apk") + "_phone.apk" }
     /** The code that fetches this brand's newest APK in the Downloader app on a Fire TV, or empty. */
     val downloader: String = p.getProperty("downloader").orEmpty()
 }
@@ -48,8 +51,8 @@ android {
     defaultConfig {
         minSdk = 25 // Fire OS 6 (Android 7.1) and later: every Fire TV Stick and Cube still sold or supported
         targetSdk = 34 // Fire OS 14
-        versionCode = 67
-        versionName = "0.47.1"
+        versionCode = 68
+        versionName = "0.48.0"
         // Every Fire TV is ARM: 32-bit Fire OS, 64-bit only on newer sticks. Leaving out x86 saves about 8 MB.
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
     }
@@ -64,6 +67,9 @@ android {
                 manifestPlaceholders["appName"] = b.name
                 // Links into the app: <key>://item/<id> and friends.
                 manifestPlaceholders["linkScheme"] = b.key
+                manifestPlaceholders["phoneApp"] = b.phoneApplicationId
+                buildConfigField("String", "PHONE_APP", quoted(b.phoneApplicationId))
+                buildConfigField("String", "PHONE_APK", quoted(b.phoneApk))
                 buildConfigField("String", "BRAND_NAME", quoted(b.name))
                 buildConfigField("String", "BRAND_MARK", quoted(b.mark))
                 buildConfigField("String", "BRAND_TAG", quoted(b.tag))
