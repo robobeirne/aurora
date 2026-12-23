@@ -2,6 +2,19 @@
 
 Aurora grew out of a private family build. Versions up to 0.31.0 were released under that build's name. 0.32.0 is the first public release.
 
+## Unreleased
+
+## 0.49.0
+
+A calmer answer to a lost connection, on every device, and a better title page on phones. Downloads on the iPhone and iPad app, which is in testing and not part of a release.
+
+- Keep a film, an episode or a whole season on an iPhone or iPad and watch with no connection. The Downloads page, the quality choice, Wi-Fi only and the storage settings are those of the Android app. iOS itself moves the files, so a download goes on with the app out of sight or closed by the system. A film comes over in pieces, and a pause or a lost connection costs the piece under way, not the film.
+- Two rules of iOS: swiping the app away stops its downloads until you open it again, and a file your server has to make first needs the app opened once it is ready. iOS takes a look by itself now and then, at a time of its choosing.
+- The iPhone and iPad player shows the subtitle files kept with a download, SRT, WebVTT and ASS. Tap the picture, then Subtitles. Skips, the next episode and your place work offline, as on Android.
+- A download in a kind of file the device does not open, such as MKV on an iPhone, is refused before it starts.
+- On a phone, a title's page sets the name over the foot of the picture. The posters below show without a scroll, and with large text the Play button does. A score with no room on a small phone is left out, where it left a green line.
+- One lost connection no longer brings up "Can't reach your server". The app asks a second time before it says so.
+
 ## 0.48.0
 
 Downloads and a new player on the Android phone and tablet app. On the Fire TV, Intermission starts Off.
