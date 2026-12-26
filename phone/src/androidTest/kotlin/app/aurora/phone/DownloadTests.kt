@@ -25,7 +25,7 @@ class DownloadTests {
         snap("downloaded")
         offline {
             tap("Play S1:E1")
-            find("Recap skipped", 30_000)
+            glimpse("Recap skipped", 30_000)
             snap("playing-offline")
             tapControl("Chapters", opens = "Three")
             tap("Three")
@@ -43,7 +43,7 @@ class DownloadTests {
     /** The whole season, then a start with no connection: the app opens on the downloads and plays one. */
     @Test fun aSeasonAndAStartWithNoConnection(): Unit = with(Driver("dl-season", "dl")) {
         launch(); signIn(); tap("More info")
-        tap("Download Season 1"); tap("Original file"); allowNotifications()
+        tap("Options for Season 1"); tap("Download the season"); tap("Original file"); allowNotifications()
         waitState("both episodes arrived", 90_000) { it.completed.toSet() == setOf("dl-e1", "dl-e2") }
         offline {
             startAfresh()
@@ -53,7 +53,7 @@ class DownloadTests {
             find("Second Wind")
             snap("episodes")
             tap("Play S1:E2")
-            find("Recap skipped", 30_000)
+            glimpse("Recap skipped", 30_000)
             snap("playing")
             device.pressBack()
             find("Second Wind", 20_000)
@@ -106,14 +106,14 @@ class DownloadTests {
     @Test fun aSmallerCopyIsMadeAndPlays(): Unit = with(Driver("dl-film", "dl-film")) {
         launch(); signIn(); tap("More info")
         find("Night Signal")
-        findExact("Download").click()
+        tapExact("Download")
         find("Original file")
         snap("quality")
         tap("5 Mbps"); allowNotifications()
         val s = waitState("the copy arrived", 90_000) { it.completed == listOf("dl-m1") }
         assertEquals("5mbps", s.downloads.single().getString("quality"))
         findExact("Downloaded", 20_000)
-        findExact("Play").click()
+        tapExact("Play")
         Thread.sleep(5_000)
         snap("playing")
         assertTrue("no player error", !shows("This video stopped"))
@@ -126,7 +126,7 @@ class DownloadTests {
     private fun Driver.allowNotifications() {
         val until = System.currentTimeMillis() + 6_000
         while (System.currentTimeMillis() < until) {
-            device.findObject(By.text("Allow"))?.let { it.click(); return }
+            device.findObject(By.text("Allow"))?.let { it.clickIfStill(); return }
             Thread.sleep(300)
         }
     }

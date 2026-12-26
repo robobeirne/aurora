@@ -41,14 +41,20 @@ final class AccessibilityTests: FakeSiloCase {
         snap(screen)
         guard #available(iOS 17.0, *) else { return }
         var unnamedHitArea = false
-        do {
-            try app.performAccessibilityAudit { issue in
-                self.findings.append("\(screen): \(issue.compactDescription) [\(self.describe(issue.element))] \(issue.detailedDescription)")
-                if issue.auditType == .hitRegion && issue.element == nil { unnamedHitArea = true }
-                return true // collected: the test fails once, at the end, with all of them
+        // Every kind runs, in three turns. The Dynamic Type audit changes the app's text size, and at a large
+        // one the lower posters leave the page: an audit of names in the same turn then asks posters that
+        // are gone, and hears nothing. So the names come first, while the page stands still.
+        let moving: XCUIAccessibilityAuditType = [.dynamicType, .textClipped]
+        for kinds in [XCUIAccessibilityAuditType.all.subtracting(moving), .textClipped, .dynamicType] {
+            do {
+                try app.performAccessibilityAudit(for: kinds) { issue in
+                    self.findings.append("\(screen): \(issue.compactDescription) [\(self.describe(issue.element))] \(issue.detailedDescription)")
+                    if issue.auditType == .hitRegion && issue.element == nil { unnamedHitArea = true }
+                    return true // collected: the test fails once, at the end, with all of them
+                }
+            } catch {
+                findings.append("\(screen): the audit did not run: \(error)")
             }
-        } catch {
-            findings.append("\(screen): the audit did not run: \(error)")
         }
         if unnamedHitArea { findings += smallOrCut(screen) }
     }
@@ -63,10 +69,10 @@ final class AccessibilityTests: FakeSiloCase {
         wait("Alex", timeout: 20)
         audit("profiles")
         tap("Alex")
-        wait("Continue Watching", timeout: 30)
+        wait("Continue watching", timeout: 30)
         audit("home")
         tap("More info")
-        wait("Trailer", timeout: 20)
+        wait("Rate", timeout: 20)
         audit("title")
         tap("Back")
         tap("Films")
@@ -79,7 +85,7 @@ final class AccessibilityTests: FakeSiloCase {
         wait("Leave the demo")
         audit("you")
         tap("Settings")
-        wait("Navigation & Cards")
+        wait("Autoplay")
         audit("settings")
         tap("Search")
         wait("Top picks for you")

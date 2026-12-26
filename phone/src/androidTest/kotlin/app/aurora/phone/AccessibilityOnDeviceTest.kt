@@ -2,6 +2,7 @@ package app.aurora.phone
 
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -37,6 +38,8 @@ class AccessibilityOnDeviceTest {
     private var screen = ""
     /** Checks that ran, so a run where they silently did nothing fails. */
     private var ran = 0
+    /** Per screen: how many results of each kind came back, for the message when no check ran. */
+    private val seen = mutableListOf<String>()
 
     @org.junit.Before fun setUp() {
         val validator = AccessibilityValidator()
@@ -45,6 +48,7 @@ class AccessibilityOnDeviceTest {
             .setThrowExceptionForErrors(false)
             .addCheckListener(AccessibilityValidator.AccessibilityCheckListener { _, results ->
                 ran += results.count { it.type != AccessibilityCheckResultType.NOT_RUN }
+                seen += "$screen: ${results.groupingBy { it.type }.eachCount()}, ${results.mapNotNull { it.element?.className }.toSet()}"
                 results.filter { it.type == AccessibilityCheckResultType.ERROR }.forEach { r ->
                     // A composable is a virtual node of the Compose view: name it by its own words and place.
                     val e = r.element
@@ -55,7 +59,7 @@ class AccessibilityOnDeviceTest {
         rule.enableAccessibilityChecks(validator)
     }
 
-    private fun waitFor(text: String) = rule.waitUntilAtLeastOneExists(hasText(text, substring = true), 20_000)
+    private fun waitFor(text: String) = rule.waitUntilAtLeastOneExists(hasText(text, substring = true) or androidx.compose.ui.test.hasContentDescription(text, substring = true), 20_000)
     private fun press(m: SemanticsMatcher) = rule.onAllNodes(m and hasClickAction()).onFirst().performSemanticsAction(SemanticsActions.OnClick)
     private fun press(text: String) = press(hasText(text) or hasContentDescription(text))
 
@@ -75,8 +79,8 @@ class AccessibilityOnDeviceTest {
         press("Alex")
         waitFor("More info")
         check("home")
-        rule.onAllNodesWithText("More info").onFirst().performSemanticsAction(SemanticsActions.OnClick)
-        waitFor("Trailer")
+        rule.onAllNodesWithContentDescription("More info").onFirst().performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("Rate")
         check("title")
         press(hasContentDescription("Back"))
         press("Films")
@@ -89,12 +93,12 @@ class AccessibilityOnDeviceTest {
         waitFor("Leave the demo")
         check("you")
         press("Settings")
-        waitFor("Navigation & Cards")
+        waitFor("Autoplay")
         check("settings")
         press("Search")
         waitFor("Top picks for you")
         check("search")
-        if (ran == 0) fail("The accessibility checks never ran")
+        if (ran == 0) fail("The accessibility checks never ran. Results per screen:\n" + seen.joinToString("\n"))
         if (findings.isNotEmpty()) fail("${findings.size} accessibility findings:\n" + findings.joinToString("\n"))
     }
 }

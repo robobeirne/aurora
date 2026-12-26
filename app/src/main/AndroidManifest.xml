@@ -18,6 +18,8 @@
 
     <!-- On a phone or tablet this app points at its phone version, and opens it when it is there. -->
     <queries>
+        <!-- The TV's own speech page, for a spoken search. Many have none. -->
+        <intent><action android:name="android.speech.action.RECOGNIZE_SPEECH" /></intent>
         <package android:name="${phoneApp}" />
     </queries>
 
@@ -55,6 +57,10 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <!-- The system's answers about an update being installed. -->
+        <receiver
+            android:name=".update.InstallReceiver"
+            android:exported="false" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"
