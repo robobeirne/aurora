@@ -97,10 +97,12 @@ fun SagaStrip(title: String, roads: List<SagaRoad>, restore: String?, onTile: (S
 
 /** Networks or studios as a strip of logo tiles. */
 @Composable
-fun MakerStrip(title: String, tiles: List<NetworkTile>, restore: String?, onTile: (String) -> Unit, onAll: () -> Unit, onOpen: (NetworkTile) -> Unit) =
-    TileStrip(title, topTiles(tiles), { "maker:${it.name}" }, restore, onTile, "All ${title.lowercase()}", onAll = onAll) { t, fr, onFocus ->
-        NetworkCard(t, Modifier.size(190.dp, 106.dp), fr, nameSize = 28, among = tiles.take(STRIP_TILES).map { it.name }, onFocus = onFocus) { onOpen(t) }
+fun MakerStrip(title: String, tiles: List<NetworkTile>, restore: String?, onTile: (String) -> Unit, onAll: () -> Unit, onOpen: (NetworkTile) -> Unit) {
+    val names = remember(tiles) { tiles.take(STRIP_TILES).map { it.name } }
+    TileStrip(title, remember(tiles) { topTiles(tiles) }, { "maker:${it.name}" }, restore, onTile, "All ${title.lowercase()}", onAll = onAll) { t, fr, onFocus ->
+        NetworkCard(t, Modifier.size(190.dp, 106.dp), fr, nameSize = 28, among = names, onFocus = onFocus) { onOpen(t) }
     }
+}
 
 internal const val STRIP_TILES = 18
 
@@ -194,5 +196,7 @@ fun moreDoors(kind: String): List<Door> = buildList {
     if (kind == "movies") {
         add(Door("more:actors", "Actors", null, DOOR_PALETTE[0], route = Route.Actors))
         add(Door("more:bestpicture", "Best Picture", null, DOOR_PALETTE[2], route = Route.Saga(app.aurora.silo.discover.Awards.BEST_PICTURE)))
+        add(Door("more:laurels", "Oscar winners", null, DOOR_PALETTE[7], route = Route.Laurels(app.aurora.silo.discover.Laurels.WINNERS)))
+        add(Door("more:nominees", "Best Picture nominees", null, DOOR_PALETTE[4], route = Route.Laurels(app.aurora.silo.discover.Laurels.NOMINEES)))
     }
 }
